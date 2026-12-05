@@ -16,6 +16,18 @@ import java.util.UUID;
 
 final class LinkShortcut {
     static final String OPEN = "com.hideurl.browser.OPEN_BOOKMARK";
+    static final String OPEN_TAB = "com.hideurl.browser.OPEN_TAB";
+
+    static int tabNumber(String target) {
+        if (target == null || !target.matches("veil-tab:[1-9]")) return 0;
+        return target.charAt(target.length() - 1) - '0';
+    }
+
+    String tabName(int number) {
+        return activity.getSharedPreferences("browser", Activity.MODE_PRIVATE)
+                .getString("tab_name_" + number, "แท็บ " + number);
+    }
+
     static final int PHOTO = 492;
     private final Activity activity;
     String pendingUrl;
@@ -165,12 +177,15 @@ final class LinkShortcut {
     }
 
     private String defaultName(String url) {
+        int number = tabNumber(url);
+        if (number != 0) return tabName(number);
         String title = activity.getSharedPreferences("browser", Activity.MODE_PRIVATE)
                 .getString("title:" + url, Uri.parse(url).getHost());
         return title == null || title.trim().isEmpty() ? url : title;
     }
 
     private String shortcutId(String url) {
+        if (tabNumber(url) != 0) return "tab-" + tabNumber(url);
         return "url-" + UUID.nameUUIDFromBytes(url.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -183,7 +198,7 @@ final class LinkShortcut {
 
     private void pin(String url, String name, Icon icon) {
         String id = shortcutId(url);
-        Intent launch = new Intent(activity, MainActivity.class).setAction(OPEN).setData(Uri.parse(url))
+        Intent launch = new Intent(activity, MainActivity.class).setAction(tabNumber(url) == 0 ? OPEN : OPEN_TAB).setData(Uri.parse(url))
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         ShortcutInfo info = new ShortcutInfo.Builder(activity, id).setShortLabel(name).setIcon(icon).setIntent(launch).build();
         ShortcutManager manager = activity.getSystemService(ShortcutManager.class);

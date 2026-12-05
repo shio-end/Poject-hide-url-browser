@@ -129,14 +129,20 @@ public class MainActivity extends Activity {
         music = new MusicPanel(this, root, filter, uploads, this::updateMusicHeart, account::connectYoutube);
         multipleProfiles = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE);
         int requestedTab = state == null ? settings.getInt("active_tab", 1) : state.getInt("active_tab", 1);
+        int launchTab = state == null ? shortcutTab(getIntent()) : 0;
+        if (launchTab != 0) requestedTab = launchTab;
         if (multipleProfiles && requestedTab >= 1 && requestedTab <= 9) tab = requestedTab;
+        if (launchTab == tab) settings.edit().putInt("active_tab", tab).apply();
         buildHome();
         ServiceWorkerController.getInstance().setServiceWorkerClient(new WorkerFilter(filter));
         buildBrowser();
         String latest = settings.getString(latestKey(tab), "");
         Bundle webState = state == null || requestedTab != tab ? null : state.getBundle("web");
         String shortcut = state == null ? shortcutUrl(getIntent()) : null;
-        if (shortcut != null) open(shortcut);
+        if (launchTab > 1 && !multipleProfiles) {
+            showPage(false);
+            Toast.makeText(this, "กรุณาอัปเดต Android System WebView เพื่อเปิดแท็บนี้", Toast.LENGTH_LONG).show();
+        } else if (shortcut != null) open(shortcut);
         else if (webState != null && web.restoreState(webState) != null) {
             showPage(state.getBoolean("browsing"));
         } else if (!latest.isEmpty()) {
@@ -148,6 +154,10 @@ public class MainActivity extends Activity {
         account.welcome(!latest.isEmpty() || settings.contains("saved"));
     }
 
+    private int shortcutTab(Intent intent) {
+        return LinkShortcut.OPEN_TAB.equals(intent.getAction()) ? LinkShortcut.tabNumber(intent.getDataString()) : 0;
+    }
+
     private String shortcutUrl(Intent intent) {
         Uri uri = intent.getData();
         return LinkShortcut.OPEN.equals(intent.getAction()) && uri != null && isWebUrl(uri) &&
@@ -157,6 +167,17 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        int target = shortcutTab(intent);
+        if (target != 0) {
+            if (target > 1 && !multipleProfiles) {
+                Toast.makeText(this, "กรุณาอัปเดต Android System WebView เพื่อเปิดแท็บนี้", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (music.visible()) music.minimize();
+            if (target != tab) switchTab(target);
+            else showPage(web.getUrl() != null);
+            return;
+        }
         String url = shortcutUrl(intent);
         if (url != null) {
             if (music.visible()) music.minimize();
@@ -222,8 +243,10 @@ public class MainActivity extends Activity {
         addIcon(launch, "play", "เปิดเว็บไซต์", 56, 0, () -> openInput());
         addIcon(launch, "music", "เพลงพื้นหลัง", 48, 8, music::choose);
         tabButton = new TextView(this);
-        tabButton.setText("แท็บ " + tab);
+        tabButton.setText(shortcuts.tabName(tab));
         tabButton.setTextColor(palette.accent);
+        tabButton.setSingleLine();
+        tabButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tabButton.setGravity(Gravity.CENTER);
         styleButton(tabButton);
         TapSound.bind(tabButton, this::chooseTab);
@@ -377,14 +400,59 @@ public class MainActivity extends Activity {
         if (!multipleProfiles) sheet.row(sheet.label("อัปเดต Android System WebView เพื่อใช้แท็บแยกบัญชี 2–9", 15, false));
         for (int i = 1; i <= 9; i++) {
             final int number = i;
-            TextView choice = sheet.action("แท็บ " + i + (i == tab ? " · กำลังใช้งาน" : ""), () -> {
+            String name = shortcuts.tabName(i);
+            String title = name.equals("แท็บ " + i) ? name : i + " · " + name;
+            TextView choice = sheet.action(title + (i == tab ? " · กำลังใช้งาน" : ""), () -> {
                 sheet.dialog.dismiss();
                 if (number != tab) switchTab(number);
             });
             choice.setEnabled(i == 1 || multipleProfiles);
-            sheet.row(choice);
+            LinearLayout row = new LinearLayout(this);
+            row.addView(choice, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView options = sheet.action("⋮", () -> {
+                sheet.dialog.dismiss();
+                editTab(number);
+            });
+            options.setContentDescription("จัดการแท็บ " + i);
+            options.setEnabled(choice.isEnabled());
+            row.addView(options);
+            sheet.row(row);
         }
         sheet.dialog.show();
+    }
+
+    private void editTab(int number) {
+        Sheets sheet = new Sheets(this, "จัดการแท็บ " + number, true);
+        EditText input = new EditText(this);
+        input.setSingleLine();
+        input.setContentDescription("ชื่อแท็บ");
+        input.setTextColor(sheet.theme.ink);
+        input.setText(shortcuts.tabName(number));
+        input.setSelectAllOnFocus(true);
+        sheet.row(sheet.label("ชื่อแท็บ", 15, true));
+        sheet.row(input);
+        sheet.row(sheet.action("บันทึกชื่อแท็บ", () -> {
+            if (!saveTabName(number, input)) return;
+            sheet.dialog.dismiss();
+            chooseTab();
+        }));
+        sheet.row(sheet.action("สร้างหรือแก้ไขทางลัดบนหน้าจอหลัก", () -> {
+            if (!saveTabName(number, input)) return;
+            sheet.dialog.dismiss();
+            shortcuts.menu("veil-tab:" + number);
+        }));
+        sheet.dialog.show();
+    }
+
+    private boolean saveTabName(int number, EditText input) {
+        String name = input.getText().toString().trim();
+        if (name.isEmpty()) {
+            input.setError("กรุณาใส่ชื่อแท็บ");
+            return false;
+        }
+        settings.edit().putString("tab_name_" + number, name).apply();
+        if (tab == number) tabButton.setText(name);
+        return true;
     }
 
     private void switchTab(int number) {
@@ -394,7 +462,7 @@ public class MainActivity extends Activity {
         web.setVisibility(View.GONE);
         tab = number;
         settings.edit().putInt("active_tab", tab).apply();
-        tabButton.setText("แท็บ " + tab);
+        tabButton.setText(shortcuts.tabName(tab));
         urlInput.setText("");
         if (pages[tab] == null) {
             createTab(tab);
@@ -417,7 +485,7 @@ public class MainActivity extends Activity {
         if (url == null || !isWebUrl(Uri.parse(url))) return;
         String title = web.getTitle();
         Sheets sheet = new Sheets(this, "หน้านี้");
-        sheet.row(sheet.action("สลับแท็บ · แท็บ " + tab, () -> { sheet.dialog.dismiss(); chooseTab(); }));
+        sheet.row(sheet.action("สลับแท็บ · " + shortcuts.tabName(tab), () -> { sheet.dialog.dismiss(); chooseTab(); }));
         sheet.row(sheet.action("กลับหน้าหลัก", () -> { sheet.dialog.dismiss(); showPage(false); }));
         sheet.row(sheet.action("บันทึกหน้านี้", () -> {
             sheet.dialog.dismiss();
