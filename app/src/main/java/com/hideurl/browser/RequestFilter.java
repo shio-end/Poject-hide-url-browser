@@ -41,7 +41,9 @@ final class RequestFilter {
         view.getSettings().setSupportMultipleWindows(blockWindows);
         view.getSettings().setJavaScriptCanOpenWindowsAutomatically(!blockWindows);
         view.getSettings().setSafeBrowsingEnabled(settings.getBoolean("safeBrowsing", true));
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, !settings.getBoolean("blockThirdPartyCookies", true));
+        CookieManager cookies = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)
+                ? androidx.webkit.WebViewCompat.getProfile(view).getCookieManager() : CookieManager.getInstance();
+        cookies.setAcceptThirdPartyCookies(view, !settings.getBoolean("blockThirdPartyCookies", true));
     }
 
     private MusicProtection musicRules(WebView view) {

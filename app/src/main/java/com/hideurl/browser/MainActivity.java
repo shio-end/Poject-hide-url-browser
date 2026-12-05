@@ -77,7 +77,13 @@ public class MainActivity extends Activity {
     private View shade;
     private LinearLayout browserBar;
     private EditText urlInput;
-    private TextView saveButton;
+    private TextView saveButton, tabButton;
+    private int tab = 1;
+    private final WebView[] pages = new WebView[10];
+    private final ReadingPosition[] positions = new ReadingPosition[10];
+    private boolean multipleProfiles;
+
+    private String latestKey(int number) { return number == 1 ? "latest" : "latest_tab_" + number; }
     private WebView web;
     private View back;
     private View forward;
@@ -121,10 +127,14 @@ public class MainActivity extends Activity {
         filter = new RequestFilter(settings, getResources());
         account = new GoogleAccountPanel(this, (list, video) -> music.openPlaylist(list, video));
         music = new MusicPanel(this, root, filter, uploads, this::updateMusicHeart, account::connectYoutube);
+        multipleProfiles = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE);
+        int requestedTab = state == null ? settings.getInt("active_tab", 1) : state.getInt("active_tab", 1);
+        if (multipleProfiles && requestedTab >= 1 && requestedTab <= 9) tab = requestedTab;
         buildHome();
+        ServiceWorkerController.getInstance().setServiceWorkerClient(new WorkerFilter(filter));
         buildBrowser();
-        String latest = settings.getString("latest", "");
-        Bundle webState = state == null ? null : state.getBundle("web");
+        String latest = settings.getString(latestKey(tab), "");
+        Bundle webState = state == null || requestedTab != tab ? null : state.getBundle("web");
         String shortcut = state == null ? shortcutUrl(getIntent()) : null;
         if (shortcut != null) open(shortcut);
         else if (webState != null && web.restoreState(webState) != null) {
@@ -211,6 +221,15 @@ public class MainActivity extends Activity {
         controls.addView(launch, launchRow);
         addIcon(launch, "play", "เปิดเว็บไซต์", 56, 0, () -> openInput());
         addIcon(launch, "music", "เพลงพื้นหลัง", 48, 8, music::choose);
+        tabButton = new TextView(this);
+        tabButton.setText("แท็บ " + tab);
+        tabButton.setTextColor(palette.accent);
+        tabButton.setGravity(Gravity.CENTER);
+        styleButton(tabButton);
+        TapSound.bind(tabButton, this::chooseTab);
+        LinearLayout.LayoutParams tabSize = new LinearLayout.LayoutParams(dp(68), dp(48));
+        tabSize.leftMargin = dp(8);
+        launch.addView(tabButton, tabSize);
         applyFont();
         home.setFocusableInTouchMode(true);
         home.requestFocus();
@@ -225,54 +244,7 @@ public class MainActivity extends Activity {
         browser.setVisibility(View.GONE);
         root.addView(browser, panel);
 
-        web = new WebView(this);
-        reading = new ReadingPosition(web, getSharedPreferences("reading_positions", MODE_PRIVATE));
-        web.getSettings().setJavaScriptEnabled(true);
-        web.getSettings().setDomStorageEnabled(true);
-        web.getSettings().setAllowFileAccess(false);
-        web.getSettings().setAllowContentAccess(false);
-        applyZoom();
-        filter.configure(web);
-        web.setWebChromeClient(new android.webkit.WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params) {
-                return uploads.choose(view, callback, params);
-            }
-        });
-        ServiceWorkerController.getInstance().setServiceWorkerClient(new WorkerFilter(filter));
-        web.setWebViewClient(filter.new Client() {
-
-            @Override
-            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                super.onPageStarted(view, url, icon);
-                reading.start(url);
-            }
-
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return !isWebUrl(request.getUrl());
-            }
-
-            @Override
-            public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
-                reading.navigate(url);
-                remember(url);
-                updateNavigation();
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                if (url.equals(view.getUrl())) { reading.navigate(url); reading.restore(); }
-                updateNavigation();
-            }
-
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) updateNavigation();
-            }
-        });
-        FrameLayout.LayoutParams viewport = new FrameLayout.LayoutParams(-1, -1);
-        browser.addView(web, viewport);
+        createTab(tab);
 
         browserBar = new LinearLayout(this);
         browserBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -339,11 +311,113 @@ public class MainActivity extends Activity {
                 .withEndAction(() -> { if (!arrowsShown) arrows.setVisibility(View.GONE); }).start();
     }
 
+    private void createTab(int number) {
+        web = new WebView(this);
+        if (number > 1) androidx.webkit.WebViewCompat.setProfile(web, "veil_tab_" + number);
+        pages[number] = web;
+        ReadingPosition reading = new ReadingPosition(web, getSharedPreferences(
+                number == 1 ? "reading_positions" : "reading_positions_" + number, MODE_PRIVATE));
+        positions[number] = reading;
+        this.reading = reading;
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        applyZoom();
+        filter.configure(web);
+        web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (view != web) { callback.onReceiveValue(null); return true; }
+                return uploads.choose(view, callback, params);
+            }
+        });
+        if (number > 1) {
+            androidx.webkit.WebViewCompat.getProfile(web).getServiceWorkerController()
+                    .setServiceWorkerClient(new WorkerFilter(filter));
+        }
+        web.setWebViewClient(filter.new Client() {
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                super.onPageStarted(view, url, icon);
+                reading.start(url);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !isWebUrl(request.getUrl());
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                reading.navigate(url);
+                remember(number, url);
+                updateNavigation();
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url.equals(view.getUrl())) { reading.navigate(url); reading.restore(); }
+                updateNavigation();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) updateNavigation();
+            }
+        });
+        FrameLayout.LayoutParams viewport = new FrameLayout.LayoutParams(-1, -1);
+        browser.addView(web, 0, viewport);
+
+    }
+
+    private void chooseTab() {
+        Sheets sheet = new Sheets(this, "เลือกแท็บ");
+        if (!multipleProfiles) sheet.row(sheet.label("อัปเดต Android System WebView เพื่อใช้แท็บแยกบัญชี 2–9", 15, false));
+        for (int i = 1; i <= 9; i++) {
+            final int number = i;
+            TextView choice = sheet.action("แท็บ " + i + (i == tab ? " · กำลังใช้งาน" : ""), () -> {
+                sheet.dialog.dismiss();
+                if (number != tab) switchTab(number);
+            });
+            choice.setEnabled(i == 1 || multipleProfiles);
+            sheet.row(choice);
+        }
+        sheet.dialog.show();
+    }
+
+    private void switchTab(int number) {
+        reading.flush();
+        uploads.detach(web);
+        web.onPause();
+        web.setVisibility(View.GONE);
+        tab = number;
+        settings.edit().putInt("active_tab", tab).apply();
+        tabButton.setText("แท็บ " + tab);
+        urlInput.setText("");
+        if (pages[tab] == null) {
+            createTab(tab);
+            String latest = settings.getString(latestKey(tab), "");
+            if (latest.isEmpty()) showPage(false);
+            else open(latest);
+        } else {
+            web = pages[tab];
+            reading = positions[tab];
+            web.setVisibility(View.VISIBLE);
+            web.onResume();
+            filter.configure(web);
+            applyZoom();
+            showPage(web.getUrl() != null);
+        }
+    }
+
     private void showPageMenu() {
         String url = web.getUrl();
         if (url == null || !isWebUrl(Uri.parse(url))) return;
         String title = web.getTitle();
         Sheets sheet = new Sheets(this, "หน้านี้");
+        sheet.row(sheet.action("สลับแท็บ · แท็บ " + tab, () -> { sheet.dialog.dismiss(); chooseTab(); }));
         sheet.row(sheet.action("กลับหน้าหลัก", () -> { sheet.dialog.dismiss(); showPage(false); }));
         sheet.row(sheet.action("บันทึกหน้านี้", () -> {
             sheet.dialog.dismiss();
@@ -496,14 +570,14 @@ public class MainActivity extends Activity {
 
     private void open(String url) {
         if (!isWebUrl(Uri.parse(url))) return;
-        remember(url);
+        remember(tab, url);
         showPage(true);
         web.loadUrl(url);
     }
 
-    private void remember(String url) {
+    private void remember(int number, String url) {
         if (url != null && isWebUrl(Uri.parse(url))) {
-            settings.edit().putString("latest", url).apply();
+            settings.edit().putString(latestKey(number), url).apply();
         }
     }
 
@@ -779,8 +853,11 @@ public class MainActivity extends Activity {
             settings.edit().putBoolean(key, value).apply();
             TapSound.play(this);
             if (key.equals("tapSound")) return;
-            filter.configure(web);
-            filter.stylePage(web);
+            for (WebView page : pages) {
+                if (page == null) continue;
+                filter.configure(page);
+                filter.stylePage(page);
+            }
             music.applyProtection();
         });
         sheet.row(toggle);
@@ -960,6 +1037,7 @@ public class MainActivity extends Activity {
         if (divider != null) divider.setBackground(rounded(theme.line, 1));
         if (urlInput != null) styleInput();
         if (saveButton != null) saveButton.setTextColor(theme.accent);
+        if (tabButton != null) tabButton.setTextColor(theme.accent);
         music.applyAppearance(theme);
         int preset = settings.getInt("palette", 0);
         float contrast = new float[]{.13f, .28f, .42f}[preset];
@@ -1001,7 +1079,7 @@ public class MainActivity extends Activity {
         updates.onStop();
         super.onStop();
         // A launcher return may resume this Activity without calling onCreate again.
-        if (!isChangingConfigurations() && !choosingWallpaper && shortcuts.pendingUrl == null && !music.visible() && settings.contains("latest")) {
+        if (!isChangingConfigurations() && !choosingWallpaper && shortcuts.pendingUrl == null && !music.visible() && settings.contains(latestKey(tab))) {
             showPage(true);
         }
     }
@@ -1016,6 +1094,7 @@ public class MainActivity extends Activity {
         music.save(state);
         state.putBoolean("choosingWallpaper", choosingWallpaper);
         state.putBundle("web", webState);
+        state.putInt("active_tab", tab);
         state.putBoolean("browsing", browser.getVisibility() == View.VISIBLE);
     }
 
@@ -1033,11 +1112,14 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         account.close();
         music.close();
-        reading.close();
         updates.close();
-        browser.removeView(web);
-        uploads.detach(web);
-        web.destroy();
+        for (int i = 1; i <= 9; i++) {
+            if (pages[i] == null) continue;
+            positions[i].close();
+            browser.removeView(pages[i]);
+            uploads.detach(pages[i]);
+            pages[i].destroy();
+        }
         super.onDestroy();
     }
 
