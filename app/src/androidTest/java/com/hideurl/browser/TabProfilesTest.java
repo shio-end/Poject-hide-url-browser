@@ -13,6 +13,8 @@ import java.util.UUID;
 import org.junit.Test;
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.action.ViewActions.scrollTo;
+import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
@@ -36,7 +38,26 @@ public class TabProfilesTest {
 
     private void switchFrom(int current, int next) {
         onView(withText("แท็บ " + current)).perform(click());
-        onView(withText("แท็บ " + next)).perform(click());
+        onView(withText("แท็บ " + next)).perform(scrollTo(), click());
+    }
+
+    @Test public void addingAndDeletingTabsPreservesExistingIds() {
+        assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE));
+        Context context = ApplicationProvider.getApplicationContext();
+        context.getSharedPreferences("browser", 0).edit().clear().commit();
+        context.getSharedPreferences("veil_account", 0).edit().putBoolean("introduced", true).commit();
+        try (ActivityScenario<MainActivity> session = ActivityScenario.launch(MainActivity.class)) {
+            onView(withText("แท็บ 1")).perform(click());
+            onView(withText("เพิ่มแท็บ")).perform(click());
+            onView(withText("แท็บ 10")).perform(click());
+            onView(withContentDescription("จัดการแท็บ 10")).perform(scrollTo(), click());
+            onView(withText("ลบแท็บ")).perform(scrollTo(), click());
+            onView(withText("ยืนยันลบแท็บ")).perform(click());
+            onView(withText("เพิ่มแท็บ")).perform(click());
+            session.recreate();
+            onView(withText("แท็บ 11")).perform(click());
+            onView(withContentDescription("จัดการแท็บ 10")).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist());
+        }
     }
 
     @Test public void sameSiteKeepsSeparateAccountsAcrossNineSlotsAndActivityRecreation() {

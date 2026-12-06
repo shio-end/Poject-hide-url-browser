@@ -79,8 +79,9 @@ public class MainActivity extends Activity {
     private EditText urlInput;
     private TextView saveButton, tabButton;
     private int tab = 1;
-    private final WebView[] pages = new WebView[10];
-    private final ReadingPosition[] positions = new ReadingPosition[10];
+    private final java.util.Map<Integer, WebView> pages = new java.util.LinkedHashMap<>(8, .75f, true);
+    private final java.util.Map<Integer, Bundle> suspendedPages = new java.util.HashMap<>();
+    private final java.util.Map<Integer, ReadingPosition> positions = new java.util.HashMap<>();
     private boolean multipleProfiles;
 
     private String latestKey(int number) { return number == 1 ? "latest" : "latest_tab_" + number; }
@@ -128,10 +129,11 @@ public class MainActivity extends Activity {
         account = new GoogleAccountPanel(this, (list, video) -> music.openPlaylist(list, video));
         music = new MusicPanel(this, root, filter, uploads, this::updateMusicHeart, account::connectYoutube);
         multipleProfiles = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE);
+        removeRetiredProfiles();
         int requestedTab = state == null ? settings.getInt("active_tab", 1) : state.getInt("active_tab", 1);
         int launchTab = state == null ? shortcutTab(getIntent()) : 0;
         if (launchTab != 0) requestedTab = launchTab;
-        if (multipleProfiles && requestedTab >= 1 && requestedTab <= 9) tab = requestedTab;
+        if (multipleProfiles && tabNumbers().contains(requestedTab)) tab = requestedTab;
         if (launchTab == tab) settings.edit().putInt("active_tab", tab).apply();
         buildHome();
         ServiceWorkerController.getInstance().setServiceWorkerClient(new WorkerFilter(filter));
@@ -139,7 +141,10 @@ public class MainActivity extends Activity {
         String latest = settings.getString(latestKey(tab), "");
         Bundle webState = state == null || requestedTab != tab ? null : state.getBundle("web");
         String shortcut = state == null ? shortcutUrl(getIntent()) : null;
-        if (launchTab > 1 && !multipleProfiles) {
+        if (launchTab != 0 && !tabNumbers().contains(launchTab)) {
+            showPage(false);
+            Toast.makeText(this, "แท็บนี้ถูกลบแล้ว", Toast.LENGTH_SHORT).show();
+        } else if (launchTab > 1 && !multipleProfiles) {
             showPage(false);
             Toast.makeText(this, "กรุณาอัปเดต Android System WebView เพื่อเปิดแท็บนี้", Toast.LENGTH_LONG).show();
         } else if (shortcut != null) open(shortcut);
@@ -169,6 +174,10 @@ public class MainActivity extends Activity {
         setIntent(intent);
         int target = shortcutTab(intent);
         if (target != 0) {
+            if (!tabNumbers().contains(target)) {
+                Toast.makeText(this, "แท็บนี้ถูกลบแล้ว", Toast.LENGTH_SHORT).show();
+                return;
+            }
             if (target > 1 && !multipleProfiles) {
                 Toast.makeText(this, "กรุณาอัปเดต Android System WebView เพื่อเปิดแท็บนี้", Toast.LENGTH_LONG).show();
                 return;
@@ -337,10 +346,10 @@ public class MainActivity extends Activity {
     private void createTab(int number) {
         web = new WebView(this);
         if (number > 1) androidx.webkit.WebViewCompat.setProfile(web, "veil_tab_" + number);
-        pages[number] = web;
+        pages.put(number, web);
         ReadingPosition reading = new ReadingPosition(web, getSharedPreferences(
                 number == 1 ? "reading_positions" : "reading_positions_" + number, MODE_PRIVATE));
-        positions[number] = reading;
+        positions.put(number, reading);
         this.reading = reading;
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
@@ -397,8 +406,14 @@ public class MainActivity extends Activity {
 
     private void chooseTab() {
         Sheets sheet = new Sheets(this, "เลือกแท็บ");
-        if (!multipleProfiles) sheet.row(sheet.label("อัปเดต Android System WebView เพื่อใช้แท็บแยกบัญชี 2–9", 15, false));
-        for (int i = 1; i <= 9; i++) {
+        if (!multipleProfiles) sheet.row(sheet.label("อัปเดต Android System WebView เพื่อใช้แท็บแยกบัญชีเพิ่มเติม", 15, false));
+        if (multipleProfiles) sheet.row(sheet.action("เพิ่มแท็บ", () -> {
+            int added = addTab();
+            if (added == 0) return;
+            sheet.dialog.dismiss();
+            switchTab(added);
+        }));
+        for (int i : tabNumbers()) {
             final int number = i;
             String name = shortcuts.tabName(i);
             String title = name.equals("แท็บ " + i) ? name : i + " · " + name;
@@ -441,7 +456,80 @@ public class MainActivity extends Activity {
             sheet.dialog.dismiss();
             shortcuts.menu("veil-tab:" + number);
         }));
+        if (number != 1) sheet.row(sheet.action("ลบแท็บ", () -> {
+            sheet.dialog.dismiss();
+            Sheets confirm = new Sheets(this, "ลบ " + shortcuts.tabName(number) + "?", true);
+            confirm.row(confirm.label("ข้อมูลเว็บและการเข้าสู่ระบบของแท็บนี้จะถูกลบ ทางลัดเดิมจะหยุดทำงาน", 15, false));
+            confirm.row(confirm.action("ยกเลิก", confirm.dialog::dismiss));
+            confirm.row(confirm.action("ยืนยันลบแท็บ", () -> {
+                confirm.dialog.dismiss();
+                deleteTab(number);
+                chooseTab();
+            }));
+            confirm.dialog.show();
+        }));
         sheet.dialog.show();
+    }
+
+    private java.util.SortedSet<Integer> tabNumbers() {
+        java.util.SortedSet<Integer> numbers = new java.util.TreeSet<>();
+        for (String id : settings.getString("tab_ids", "1,2,3,4,5,6,7,8,9").split(",")) {
+            numbers.add(Integer.parseInt(id));
+        }
+        return numbers;
+    }
+
+    private int addTab() {
+        java.util.SortedSet<Integer> numbers = tabNumbers();
+        int last = Math.max(numbers.last(), settings.getInt("last_tab_id", 9));
+        if (last == Integer.MAX_VALUE) return 0;
+        int added = last + 1;
+        numbers.add(added);
+        settings.edit().putString("tab_ids", android.text.TextUtils.join(",", numbers))
+                .putInt("last_tab_id", added).apply();
+        return added;
+    }
+
+    private void deleteTab(int number) {
+        java.util.SortedSet<Integer> numbers = tabNumbers();
+        if (number == 1 || !numbers.remove(number)) return;
+        if (tab == number) switchTab(1);
+        disposeTab(number);
+        suspendedPages.remove(number);
+        java.util.Set<String> retired = new java.util.HashSet<>(settings.getStringSet("retired_profiles", java.util.Collections.emptySet()));
+        retired.add("veil_tab_" + number);
+        settings.edit().putString("tab_ids", android.text.TextUtils.join(",", numbers))
+                .putStringSet("retired_profiles", retired).remove(latestKey(number)).remove("tab_name_" + number).apply();
+        deleteSharedPreferences("reading_positions_" + number);
+        getSystemService(android.content.pm.ShortcutManager.class).disableShortcuts(
+                java.util.Collections.singletonList("tab-" + number), "แท็บนี้ถูกลบแล้ว");
+        removeRetiredProfiles();
+    }
+
+    private void removeRetiredProfiles() {
+        if (!multipleProfiles) return;
+        java.util.Set<String> pending = new java.util.HashSet<>(settings.getStringSet("retired_profiles", java.util.Collections.emptySet()));
+        if (pending.isEmpty()) return;
+        androidx.webkit.ProfileStore store = androidx.webkit.ProfileStore.getInstance();
+        pending.removeIf(name -> {
+            try {
+                store.deleteProfile(name);
+                return true;
+            } catch (IllegalStateException loadedInThisProcess) {
+                return false; // Retry on the next cold start, before opening any tab.
+            }
+        });
+        settings.edit().putStringSet("retired_profiles", pending).apply();
+    }
+
+    private void disposeTab(int number) {
+        WebView page = pages.remove(number);
+        if (page == null) return;
+        positions.remove(number).close();
+        uploads.detach(page);
+        page.setWebViewClient(new android.webkit.WebViewClient());
+        browser.removeView(page);
+        page.destroy();
     }
 
     private boolean saveTabName(int number, EditText input) {
@@ -464,14 +552,26 @@ public class MainActivity extends Activity {
         settings.edit().putInt("active_tab", tab).apply();
         tabButton.setText(shortcuts.tabName(tab));
         urlInput.setText("");
-        if (pages[tab] == null) {
+        if (pages.get(tab) == null) {
+            // Keep inactive account storage on disk without retaining a renderer for every tab.
+            if (pages.size() >= 6) {
+                int oldest = pages.keySet().iterator().next();
+                Bundle history = new Bundle();
+                if (pages.get(oldest).saveState(history) != null) suspendedPages.put(oldest, history);
+                disposeTab(oldest);
+            }
             createTab(tab);
+            Bundle history = suspendedPages.remove(tab);
+            if (history != null && web.restoreState(history) != null) {
+                showPage(web.getUrl() != null);
+                return;
+            }
             String latest = settings.getString(latestKey(tab), "");
             if (latest.isEmpty()) showPage(false);
             else open(latest);
         } else {
-            web = pages[tab];
-            reading = positions[tab];
+            web = pages.get(tab);
+            reading = positions.get(tab);
             web.setVisibility(View.VISIBLE);
             web.onResume();
             filter.configure(web);
@@ -921,7 +1021,7 @@ public class MainActivity extends Activity {
             settings.edit().putBoolean(key, value).apply();
             TapSound.play(this);
             if (key.equals("tapSound")) return;
-            for (WebView page : pages) {
+            for (WebView page : pages.values()) {
                 if (page == null) continue;
                 filter.configure(page);
                 filter.stylePage(page);
@@ -1181,13 +1281,7 @@ public class MainActivity extends Activity {
         account.close();
         music.close();
         updates.close();
-        for (int i = 1; i <= 9; i++) {
-            if (pages[i] == null) continue;
-            positions[i].close();
-            browser.removeView(pages[i]);
-            uploads.detach(pages[i]);
-            pages[i].destroy();
-        }
+        for (int number : new java.util.ArrayList<>(pages.keySet())) disposeTab(number);
         super.onDestroy();
     }
 

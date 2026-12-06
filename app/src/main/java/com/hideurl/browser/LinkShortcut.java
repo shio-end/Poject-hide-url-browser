@@ -19,8 +19,9 @@ final class LinkShortcut {
     static final String OPEN_TAB = "com.hideurl.browser.OPEN_TAB";
 
     static int tabNumber(String target) {
-        if (target == null || !target.matches("veil-tab:[1-9]")) return 0;
-        return target.charAt(target.length() - 1) - '0';
+        if (target == null || !target.matches("veil-tab:[1-9][0-9]{0,9}")) return 0;
+        try { return Integer.parseInt(target.substring("veil-tab:".length())); }
+        catch (NumberFormatException tooLarge) { return 0; }
     }
 
     String tabName(int number) {
