@@ -20,12 +20,13 @@ public class WebDownloadsTest {
         String name = "veil-test-" + UUID.randomUUID() + ".bin";
         Uri uri = WebDownloads.write(resolver, new ByteArrayInputStream(data), data.length, name, "application/octet-stream");
         try (Cursor row = resolver.query(uri, new String[]{MediaStore.Downloads.DISPLAY_NAME,
-                MediaStore.Downloads.IS_PENDING}, null, null, null);
+                MediaStore.Downloads.IS_PENDING, MediaStore.Downloads.RELATIVE_PATH}, null, null, null);
              InputStream file = resolver.openInputStream(uri)) {
             assertNotNull(row);
             assertTrue(row.moveToFirst());
             assertEquals(name, row.getString(0));
             assertEquals(0, row.getInt(1));
+            assertEquals("Download/VEIL/", row.getString(2));
             assertNotNull(file);
             for (byte expected : data) assertEquals(expected, file.read());
             assertEquals(-1, file.read());

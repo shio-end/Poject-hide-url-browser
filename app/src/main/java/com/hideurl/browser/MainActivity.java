@@ -592,6 +592,13 @@ public class MainActivity extends Activity {
             sheet.dialog.dismiss();
             bookmark(url, title);
         }));
+        Uri driveLink = WebDownloads.driveDownload(Uri.parse(url));
+        sheet.row(sheet.action(driveLink == null ? "ดาวน์โหลดไฟล์จากลิงก์นี้" : "ดาวน์โหลดไฟล์จาก Google Drive", () -> {
+            sheet.dialog.dismiss();
+            if (!WebDownloads.enabled(this)) return;
+            if (driveLink != null) web.loadUrl(driveLink.toString());
+            else WebDownloads.request(this, web, url, web.getSettings().getUserAgentString(), null, null);
+        }));
         sheet.row(sheet.action("การป้องกันรายเว็บ", () -> {
             sheet.dialog.dismiss();
             filter.panel(this, RequestFilter.host(url), () -> {
