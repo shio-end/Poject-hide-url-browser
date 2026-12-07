@@ -721,7 +721,7 @@ public class MainActivity extends Activity {
         arrow.animate().translationX(0).setDuration(180).start();
     }
 
-    private static final class WorkerFilter extends ServiceWorkerClient {
+    static final class WorkerFilter extends ServiceWorkerClient {
         private final RequestFilter filter;
 
         WorkerFilter(RequestFilter filter) { this.filter = filter; }

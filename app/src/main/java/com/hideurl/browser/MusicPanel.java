@@ -5,7 +5,10 @@ import android.app.AlertDialog;
 import android.os.Bundle;
 import android.graphics.drawable.GradientDrawable;
 import android.widget.ImageButton;
-import android.graphics.Color;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
@@ -32,6 +35,8 @@ final class MusicPanel {
         Uri homepage() { return Uri.parse("https://" + host + "/"); }
     }
 
+    private static final Uri GOOGLE = Uri.parse("https://www.google.com/");
+    private LinearLayout tabTools;
     private final WebUpload uploads;
     private final Activity activity;
     private final FrameLayout root;
@@ -78,7 +83,7 @@ final class MusicPanel {
         if (selected != null) {
             sheet.row(sheet.action("การป้องกัน · " + selected.title, () -> {
                 sheet.dialog.dismiss();
-                filter.panel(activity, selected.host, () -> { applyProtection(); if (player != null) player.reload(); });
+                filter.panel(activity, player != null && player.getUrl() != null ? RequestFilter.host(player.getUrl()) : selected.host, () -> { applyProtection(); if (player != null) player.reload(); });
             }));
             sheet.row(sheet.action("ปิดแท็บเพลง · " + selected.title, () -> {
                 sheet.dialog.dismiss();
@@ -94,20 +99,20 @@ final class MusicPanel {
         Sheets sheet = new Sheets(activity, "ค้นหาเพลงด้วย Google");
         android.widget.EditText query = new android.widget.EditText(activity);
         query.setSingleLine(true);
-        query.setHint("ชื่อเพลงหรือศิลปิน");
+        query.setHint("ค้นหาหรือใส่ URL ของเว็บเพลง");
         query.setTextColor(sheet.theme.ink);
         query.setHintTextColor(sheet.theme.muted);
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         sheet.row(query);
         Runnable search = () -> {
             String term = query.getText().toString().trim();
-            if (term.isEmpty()) { query.setError("กรอกชื่อเพลงหรือศิลปิน"); return; }
+            if (term.isEmpty()) { query.setError("กรอกคำค้นหรือ URL"); return; }
+            Uri destination = musicDestination(term);
+            if (destination == null) { query.setError("กรุณาใช้ URL แบบ HTTPS"); return; }
             sheet.dialog.dismiss();
             selected = Service.YOUTUBE;
             selectionChanged.run();
-            Uri results = Uri.parse("https://www.google.com/search").buildUpon()
-                    .appendQueryParameter("q", "site:music.youtube.com " + term).build();
-            showTab(null, results);
+            showTab(null, destination);
         };
         query.setOnEditorActionListener((v, action, event) -> {
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
@@ -116,6 +121,18 @@ final class MusicPanel {
         });
         sheet.row(sheet.action("ค้นหา", search));
         sheet.dialog.show();
+    }
+
+    static Uri musicDestination(String text) {
+        String term = text.trim();
+        if (term.isEmpty()) return null;
+        Uri uri = Uri.parse(term);
+        if (uri.getScheme() != null) {
+            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
+                    && uri.getUserInfo() == null && !term.contains("\\") && !term.matches(".*\\s.*") ? uri : null;
+        }
+        if (android.util.Patterns.WEB_URL.matcher(term).matches()) return musicDestination("https://" + term);
+        return GOOGLE.buildUpon().appendPath("search").appendQueryParameter("q", term).build();
     }
 
     void openPlaylist(String id, String video) {
@@ -169,6 +186,12 @@ final class MusicPanel {
 
     void applyAppearance(Appearance theme) {
         if (previewHeart == null) return;
+        if (tabTools != null) {
+            tabTools.setBackgroundColor(theme.surface);
+            for (int i = 0; i < tabTools.getChildCount(); i++) {
+                ((Button) tabTools.getChildAt(i)).setTextColor(theme.ink);
+            }
+        }
         previewHeart.setColorFilter(theme.accent);
         previewHeart.setBackground(theme.buttonFace(activity.getResources().getDisplayMetrics().density));
         ((GradientDrawable) card.getBackground()).setColor(theme.surface);
@@ -210,6 +233,11 @@ final class MusicPanel {
         panel.addView(card, inset);
 
         player = new WebView(activity);
+        if (service == Service.YOUTUBE && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            WebViewCompat.setProfile(player, "veil_music");
+            WebViewCompat.getProfile(player).getServiceWorkerController()
+                    .setServiceWorkerClient(new MainActivity.WorkerFilter(filter));
+        }
         WebDownloads.attach(activity, player);
         player.setContentDescription("แท็บเพลง " + service.title);
         player.getSettings().setJavaScriptEnabled(true);
@@ -218,6 +246,18 @@ final class MusicPanel {
         player.getSettings().setAllowContentAccess(false);
         filter.configure(player);
         player.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture, android.os.Message result) {
+                if (service != Service.YOUTUBE || !userGesture || !visible()) return false;
+                WebView.HitTestResult hit = view.getHitTestResult();
+                if (hit != null && (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE
+                        || hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) && hit.getExtra() != null) {
+                    Uri link = Uri.parse(hit.getExtra());
+                    if ("https".equalsIgnoreCase(link.getScheme()) && link.getHost() != null
+                            && !"accounts.google.com".equalsIgnoreCase(link.getHost())) view.loadUrl(link.toString());
+                }
+                return false;
+            }
+
             @Override public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params) {
                 return uploads.choose(view, callback, params);
             }
@@ -264,12 +304,6 @@ final class MusicPanel {
                 Uri uri = request.getUrl();
                 if (!"https".equalsIgnoreCase(uri.getScheme())) return true;
                 if (!request.isForMainFrame() || service.host.equalsIgnoreCase(uri.getHost())) return false;
-                if (service == Service.YOUTUBE && ("consent.youtube.com".equalsIgnoreCase(uri.getHost())
-                        || "consent.google.com".equalsIgnoreCase(uri.getHost()))) return false;
-                if (service == Service.YOUTUBE && "www.google.com".equalsIgnoreCase(uri.getHost())) {
-                    String path = uri.getPath();
-                    if ("/search".equals(path) || "/url".equals(path) || "/sorry/index".equals(path)) return false;
-                }
                 if (service == Service.SPOTIFY && "accounts.spotify.com".equalsIgnoreCase(uri.getHost())) return false;
                 if ("accounts.google.com".equalsIgnoreCase(uri.getHost())) {
                     if (service == Service.YOUTUBE && visible()) {
@@ -280,11 +314,20 @@ final class MusicPanel {
                                 .setNeutralButton("ค้นหาเพลงด้วย Google", (dialog, which) -> searchMusic())
                                 .setNegativeButton("ปิด", null).show();
                     } else Toast.makeText(activity, "Google จำกัดการเข้าสู่ระบบในแท็บฝังตัวนี้", Toast.LENGTH_LONG).show();
+                    return true;
                 }
-                return true;
+                return service != Service.YOUTUBE;
             }
         });
-        card.addView(player, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams content = new FrameLayout.LayoutParams(-1, -1);
+        if (service == Service.YOUTUBE) {
+            tabTools = new LinearLayout(activity);
+            addTabAction("ค้นหาหรือใส่ URL", this::searchMusic);
+            addTabAction("YouTube Music", () -> player.loadUrl(Service.YOUTUBE.homepage().toString()));
+            card.addView(tabTools, new FrameLayout.LayoutParams(-1, dp(48), Gravity.TOP));
+            content.topMargin = dp(48);
+        }
+        card.addView(player, content);
         ImageButton heart = new ImageButton(activity);
         previewHeart = heart;
         heart.setImageResource(R.drawable.ic_music_heart);
@@ -300,7 +343,15 @@ final class MusicPanel {
         backdrop(true);
         revealCard();
         if (history == null || player.restoreState(history) == null)
-            player.loadUrl((destination == null ? service.homepage() : destination).toString());
+            player.loadUrl((destination != null ? destination : service == Service.YOUTUBE ? GOOGLE : service.homepage()).toString());
+    }
+
+    private void addTabAction(String title, Runnable action) {
+        Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+        button.setText(title);
+        button.setAllCaps(false);
+        TapSound.bind(button, action);
+        tabTools.addView(button, new LinearLayout.LayoutParams(0, -1, 1f));
     }
 
     private void updateMusicAds() {
@@ -348,6 +399,7 @@ final class MusicPanel {
         backdrop(false);
         root.removeView(panel);
         card.removeView(player);
+        tabTools = null;
         previewHeart = null;
         card = null;
         uploads.detach(player);
