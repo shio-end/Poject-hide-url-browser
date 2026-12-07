@@ -210,6 +210,7 @@ final class MusicPanel {
         panel.addView(card, inset);
 
         player = new WebView(activity);
+        WebDownloads.attach(activity, player);
         player.setContentDescription("แท็บเพลง " + service.title);
         player.getSettings().setJavaScriptEnabled(true);
         player.getSettings().setDomStorageEnabled(true);

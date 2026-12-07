@@ -346,6 +346,7 @@ public class MainActivity extends Activity {
     private void createTab(int number) {
         web = new WebView(this);
         if (number > 1) androidx.webkit.WebViewCompat.setProfile(web, "veil_tab_" + number);
+        WebDownloads.attach(this, web);
         pages.put(number, web);
         ReadingPosition reading = new ReadingPosition(web, getSharedPreferences(
                 number == 1 ? "reading_positions" : "reading_positions_" + number, MODE_PRIVATE));
@@ -887,6 +888,7 @@ public class MainActivity extends Activity {
         settingsLink(sheet, "รูปลักษณ์และเสียง", Appearance.MODES[sheet.theme.mode], this::showAppearance);
         settingsLink(sheet, "การป้องกัน", filter.adsEnabled() ? "AdGuard · เปิด" : "AdGuard · ปิด", this::showProtection);
         settingsLink(sheet, "การอ่านเว็บ", web.getSettings().getTextZoom() + "%", this::showReading);
+        addSwitch(sheet, "อนุญาตให้ดาวน์โหลดไฟล์จากเว็บ", WebDownloads.ENABLED);
         settingsLink(sheet, "เวอร์ชันและการอัปเดต", updates.installedName(), this::showVersion);
         sheet.dialog.show();
     }
@@ -1020,7 +1022,7 @@ public class MainActivity extends Activity {
         toggle.setOnCheckedChangeListener((view, value) -> {
             settings.edit().putBoolean(key, value).apply();
             TapSound.play(this);
-            if (key.equals("tapSound")) return;
+            if (key.equals("tapSound") || key.equals(WebDownloads.ENABLED)) return;
             for (WebView page : pages.values()) {
                 if (page == null) continue;
                 filter.configure(page);
